@@ -1,0 +1,135 @@
+diff --git a/WebDriverAgentLib/Commands/FBCustomCommands.m b/WebDriverAgentLib/Commands/FBCustomCommands.m
+index 72d5593..5457cdb 100644
+--- a/WebDriverAgentLib/Commands/FBCustomCommands.m
++++ b/WebDriverAgentLib/Commands/FBCustomCommands.m
+@@ -13,6 +13,9 @@
+ #endif
+ #import <XCTest/XCUIDevice.h>
+ #import <CoreLocation/CoreLocation.h>
++#if !TARGET_OS_TV && !TARGET_OS_WATCH
++@import Photos;
++#endif
+ 
+ #import "FBConfiguration.h"
+ #import "FBKeyboard.h"
+@@ -45,6 +48,9 @@ + (NSArray *)routes
+   @[
+     [[FBRoute POST:@"/timeouts"] respondWithTarget:self action:@selector(handleTimeouts:)],
+     [[FBRoute POST:@"/wda/homescreen"].withoutSession respondWithTarget:self action:@selector(handleHomescreenCommand:)],
++    // 群控：电脑分块上传文件到手机，再存进相册
++    [[FBRoute POST:@"/wda/qk/upload"].withoutSession respondWithTarget:self action:@selector(handleQKUpload:)],
++    [[FBRoute POST:@"/wda/qk/saveMedia"].withoutSession respondWithTarget:self action:@selector(handleQKSaveMedia:)],
+     [[FBRoute POST:@"/wda/deactivateApp"] respondWithTarget:self action:@selector(handleDeactivateAppCommand:)],
+     [[FBRoute POST:@"/wda/keyboard/dismiss"] respondWithTarget:self action:@selector(handleDismissKeyboardCommand:)],
+     [[FBRoute POST:@"/wda/lock"].withoutSession respondWithTarget:self action:@selector(handleLock:)],
+@@ -845,4 +851,96 @@ + (NSString *)timeZone
+   return FBResponseWithOK();
+ }
+ 
++
++#pragma mark - 群控：上传文件、存进相册
++
+++ (NSString *)qkUploadPath:(NSString *)name
++{
++  NSString *dir = [NSTemporaryDirectory() stringByAppendingPathComponent:@"qk_upload"];
++  [[NSFileManager defaultManager] createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:nil];
++  NSString *safe = [[name lastPathComponent] stringByReplacingOccurrencesOfString:@".." withString:@"_"];
++  return [dir stringByAppendingPathComponent:safe.length ? safe : @"upload.bin"];
++}
++
++// 参数：name 文件名，offset 本块在文件里的位置（0 表示新文件），data 本块内容（base64）
+++ (id<FBResponsePayload>)handleQKUpload:(FBRouteRequest *)request
++{
++  NSString *name = request.arguments[@"name"];
++  NSString *b64 = request.arguments[@"data"];
++  long long offset = [request.arguments[@"offset"] longLongValue];
++  if (![name isKindOfClass:NSString.class] || ![b64 isKindOfClass:NSString.class]) {
++    return FBResponseWithStatus([FBCommandStatus invalidArgumentErrorWithMessage:@"name 和 data 必填" traceback:nil]);
++  }
++  NSData *chunk = [[NSData alloc] initWithBase64EncodedString:b64 options:NSDataBase64DecodingIgnoreUnknownCharacters];
++  if (!chunk) {
++    return FBResponseWithStatus([FBCommandStatus invalidArgumentErrorWithMessage:@"data 不是合法的 base64" traceback:nil]);
++  }
++  NSString *path = [self qkUploadPath:name];
++  if (offset == 0) {
++    [[NSFileManager defaultManager] createFileAtPath:path contents:nil attributes:nil];
++  }
++  NSFileHandle *fh = [NSFileHandle fileHandleForWritingAtPath:path];
++  if (!fh) {
++    return FBResponseWithUnknownErrorFormat(@"打不开文件 %@", path);
++  }
++  [fh seekToFileOffset:(unsigned long long)offset];
++  [fh writeData:chunk];
++  unsigned long long size = [fh offsetInFile];
++  [fh closeFile];
++  return FBResponseWithObject(@{@"size": @(size)});
++}
++
++// 参数：name 已上传的文件名。按扩展名判断是视频还是图片，存进相册后删掉临时文件。
+++ (id<FBResponsePayload>)handleQKSaveMedia:(FBRouteRequest *)request
++{
++#if TARGET_OS_TV || TARGET_OS_WATCH
++  return FBResponseWithUnknownErrorFormat(@"不支持");
++#else
++  NSString *name = request.arguments[@"name"];
++  if (![name isKindOfClass:NSString.class]) {
++    return FBResponseWithStatus([FBCommandStatus invalidArgumentErrorWithMessage:@"name 必填" traceback:nil]);
++  }
++  NSString *path = [self qkUploadPath:name];
++  if (![[NSFileManager defaultManager] fileExistsAtPath:path]) {
++    return FBResponseWithUnknownErrorFormat(@"没有找到上传的文件 %@", name);
++  }
++  // 第一次会在手机上弹“允许添加到照片”，最多等 60 秒让人点
++  __block PHAuthorizationStatus st = [PHPhotoLibrary authorizationStatusForAccessLevel:PHAccessLevelAddOnly];
++  if (st == PHAuthorizationStatusNotDetermined) {
++    dispatch_semaphore_t sem = dispatch_semaphore_create(0);
++    [PHPhotoLibrary requestAuthorizationForAccessLevel:PHAccessLevelAddOnly handler:^(PHAuthorizationStatus s) {
++      st = s;
++      dispatch_semaphore_signal(sem);
++    }];
++    dispatch_semaphore_wait(sem, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(60 * NSEC_PER_SEC)));
++  }
++  if (st != PHAuthorizationStatusAuthorized && st != PHAuthorizationStatusLimited) {
++    return FBResponseWithUnknownErrorFormat(@"没有相册权限（状态 %ld）：请在手机“设置 → 隐私与安全性 → 照片”里允许 WebDriverAgentRunner 添加照片", (long)st);
++  }
++  NSString *ext = path.pathExtension.lowercaseString;
++  BOOL isVideo = [@[@"mp4", @"mov", @"m4v", @"3gp", @"avi", @"hevc"] containsObject:ext];
++  NSURL *url = [NSURL fileURLWithPath:path];
++  __block BOOL ok = NO;
++  __block NSError *err = nil;
++  dispatch_semaphore_t sem2 = dispatch_semaphore_create(0);
++  [[PHPhotoLibrary sharedPhotoLibrary] performChanges:^{
++    if (isVideo) {
++      [PHAssetChangeRequest creationRequestForAssetFromVideoAtFileURL:url];
++    } else {
++      [PHAssetChangeRequest creationRequestForAssetFromImageAtFileURL:url];
++    }
++  } completionHandler:^(BOOL success, NSError *error) {
++    ok = success;
++    err = error;
++    dispatch_semaphore_signal(sem2);
++  }];
++  dispatch_semaphore_wait(sem2, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(300 * NSEC_PER_SEC)));
++  [[NSFileManager defaultManager] removeItemAtPath:path error:nil];
++  if (!ok) {
++    return FBResponseWithUnknownErrorFormat(@"存相册失败：%@", err.localizedDescription ?: @"超时");
++  }
++  return FBResponseWithObject(@{@"saved": name, @"video": @(isVideo)});
++#endif
++}
++
+ @end
+diff --git a/WebDriverAgentRunner/Info.plist b/WebDriverAgentRunner/Info.plist
+index 0b10cd4..3446caf 100644
+--- a/WebDriverAgentRunner/Info.plist
++++ b/WebDriverAgentRunner/Info.plist
+@@ -26,5 +26,9 @@
+ 	<string></string>
+ 	<key>NSLocationWhenInUseUsageDescription</key>
+ 	<string></string>
++	<key>NSPhotoLibraryAddUsageDescription</key>
++	<string>群控需要把电脑传来的图片和视频存进相册</string>
++	<key>NSPhotoLibraryUsageDescription</key>
++	<string>群控需要把电脑传来的图片和视频存进相册</string>
+ </dict>
+ </plist>
