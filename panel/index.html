@@ -1,0 +1,463 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>手机群控</title>
+<style>
+  :root { --bg:#f3f4f6; --card:#fff; --ink:#1d1f23; --mute:#6b7280; --line:#e3e5e8; --acc:#2563eb; --ok:#16a34a; --bad:#dc2626; --sel:#dbeafe; }
+  * { box-sizing:border-box; }
+  body { margin:0; font:14px/1.45 -apple-system,"PingFang SC","Microsoft YaHei",sans-serif; background:var(--bg); color:var(--ink); }
+  button { font:inherit; padding:5px 10px; border:1px solid var(--line); background:var(--card); border-radius:7px; cursor:pointer; white-space:nowrap; }
+  button:hover { border-color:#c7cbd1; } button.pri { background:var(--acc); border-color:var(--acc); color:#fff; } button.on { background:var(--sel); border-color:var(--acc); }
+  button.danger { color:var(--bad); }
+  input, select, textarea { font:inherit; padding:6px 8px; border:1px solid var(--line); border-radius:7px; background:#fff; min-width:0; }
+  textarea { resize:vertical; width:100%; }
+  header { display:flex; align-items:center; gap:10px; padding:8px 16px; background:var(--card); border-bottom:1px solid var(--line); }
+  header b { font-size:16px; } header .sp { flex:1; } header span { color:var(--mute); }
+  .login { max-width:320px; margin:12vh auto; background:var(--card); padding:28px; border-radius:14px; border:1px solid var(--line); display:grid; gap:12px; }
+  .main { display:grid; grid-template-columns: 300px auto 1fr; gap:14px; padding:14px; align-items:start; }
+  .panel { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:10px; }
+  .wallbar { display:flex; gap:6px; flex-wrap:wrap; margin-bottom:8px; align-items:center; }
+  .wall { display:grid; grid-template-columns: repeat(auto-fill, minmax(84px,1fr)); gap:8px; max-height:calc(100vh - 150px); overflow:auto; }
+  .card { border:2px solid transparent; border-radius:10px; padding:4px; background:#f8f9fb; cursor:pointer; position:relative; text-align:center; }
+  .card.cur { border-color:var(--acc); } .card.sel { background:var(--sel); }
+  .card img { width:100%; aspect-ratio:9/19.5; object-fit:cover; border-radius:6px; background:#222; display:block; }
+  .card .nm { font-size:12px; margin-top:3px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .card .dot { position:absolute; top:7px; left:7px; width:9px; height:9px; border-radius:50%; background:var(--bad); box-shadow:0 0 0 2px #fff; }
+  .card .dot.ok { background:var(--ok); } .card .busy { position:absolute; top:4px; right:6px; font-size:11px; color:#fff; background:#f59e0b; border-radius:6px; padding:0 4px; }
+  .card input { position:absolute; bottom:24px; right:6px; width:16px; height:16px; }
+  .stage { display:grid; gap:8px; justify-items:center; }
+  .stagebar { display:flex; gap:6px; align-items:center; width:100%; justify-content:space-between; }
+  .screen { position:relative; background:#000; border-radius:22px; padding:8px; outline:none; }
+  .screen:focus { box-shadow:0 0 0 3px var(--acc); }
+  .screen canvas { display:block; height:min(80vh, 780px); width:auto; border-radius:16px; user-select:none; cursor:pointer; background:#111; }
+  .stall { position:absolute; inset:8px; display:flex; align-items:center; justify-content:center; color:#ddd; font-size:14px; border-radius:16px; background:rgba(0,0,0,.55); pointer-events:none; }
+  .stall.hide { display:none; }
+  .msg { color:var(--mute); font-size:12px; min-height:1.4em; max-width:420px; text-align:center; }
+  .side { display:grid; gap:10px; }
+  .grp h4 { margin:0 0 6px; font-size:12px; color:var(--mute); font-weight:600; }
+  .row { display:flex; gap:6px; flex-wrap:wrap; align-items:center; }
+  .tabs { display:flex; gap:4px; border-bottom:1px solid var(--line); margin:-2px 0 8px; flex-wrap:wrap; }
+  .tabs button { border:none; border-bottom:2px solid transparent; border-radius:0; padding:6px 8px; }
+  .tabs button.on { background:none; border-bottom-color:var(--acc); color:var(--acc); }
+  .list { display:grid; gap:4px; max-height:260px; overflow:auto; }
+  .item { display:flex; gap:6px; align-items:center; padding:5px 6px; border:1px solid var(--line); border-radius:7px; }
+  .item .t { flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .hint { color:var(--mute); font-size:12px; }
+  .rec { color:#fff; background:var(--bad); border-color:var(--bad); }
+  dialog { border:1px solid var(--line); border-radius:12px; padding:16px; max-width:min(900px, 95vw); }
+  table { border-collapse:collapse; width:100%; } td, th { border-bottom:1px solid var(--line); padding:6px; text-align:left; font-size:13px; }
+  @media (max-width: 1100px) { .main { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<div id="app"></div>
+<dialog id="dlg"></dialog>
+<script>
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const api = (p, body, method) => fetch(p, body === undefined && !method ? {} : { method: method || 'POST', headers: { 'Content-Type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) })
+  .then(async (r) => { const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error || r.status); return j; });
+const LS = { get: (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch (e) { return d; } }, set: (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} } };
+
+let me = null, cur = null, sel = new Set(LS.get('qk.sel', [])), sync = false, recording = null, ctl = null, tab = LS.get('qk.tab', 'phrase');
+let phrases = [], macros = [];
+
+function showLogin(err) {
+  $('#app').innerHTML = `<form class="login"><b>手机群控 · 登录</b>
+    <input name="u" placeholder="用户名" autocomplete="username"><input name="p" type="password" placeholder="密码" autocomplete="current-password">
+    <button class="pri">登录</button><div class="msg">${esc(err || '')}</div></form>`;
+  $('form').onsubmit = (e) => { e.preventDefault(); api('/api/login', { username: e.target.u.value, password: e.target.p.value }).then(start).catch((x) => showLogin(x.message)); };
+}
+async function start() {
+  try { me = await api('/api/me'); } catch (e) { return showLogin(); }
+  [phrases, macros] = await Promise.all([api('/api/phrases').then((j) => j.phrases), api('/api/macros').then((j) => j.macros)]);
+  sel = new Set([...sel].filter((id) => me.devices.some((d) => d.id === id)));
+  layout();
+}
+
+// ---------- 页面骨架 ----------
+function layout() {
+  $('#app').innerHTML = `<header><b>手机群控</b><span>${esc(me.user)}，共 ${me.devices.length} 台手机</span><div class="sp"></div>
+      ${me.admin ? '<button id="adm">管理</button>' : ''}<button id="out">退出</button></header>
+    <div class="main">
+      <div class="panel"><div class="wallbar"><button id="selall">全选</button><button id="selnone">取消</button>
+        <select id="tagf"><option value="">全部标签</option>${[...new Set(me.devices.flatMap((d) => d.tags))].map((t) => `<option>${esc(t)}</option>`).join('')}</select>
+        <span class="hint" id="selcnt"></span></div><div class="wall" id="wall"></div>
+        <div class="hint" style="margin-top:6px">点卡片 = 打开；勾选或 Ctrl+点 = 选中，群控用</div></div>
+      <div class="stage" id="stage"></div>
+      <div class="side" id="side"></div>
+    </div>`;
+  $('#out').onclick = () => api('/api/logout', {}).finally(() => showLogin());
+  if ($('#adm')) $('#adm').onclick = openAdmin;
+  $('#selall').onclick = () => { visibleDevices().forEach((d) => sel.add(d.id)); renderWall(); };
+  $('#selnone').onclick = () => { sel.clear(); renderWall(); };
+  $('#tagf').onchange = renderWall;
+  renderWall(); renderSide();
+  const first = me.devices.find((d) => d.id === LS.get('qk.cur')) || me.devices[0];
+  if (first) open(first.id); else $('#stage').innerHTML = '<div class="panel hint">还没有给你分配手机</div>';
+}
+const visibleDevices = () => { const t = $('#tagf') && $('#tagf').value; return me.devices.filter((d) => !t || d.tags.includes(t)); };
+
+// ---------- 多屏墙 ----------
+function renderWall() {
+  LS.set('qk.sel', [...sel]);
+  $('#wall').innerHTML = visibleDevices().map((d) => `<div class="card ${d.id === cur ? 'cur' : ''} ${sel.has(d.id) ? 'sel' : ''}" data-id="${esc(d.id)}">
+      <img data-snap="${esc(d.id)}" alt="" onerror="this.removeAttribute('src')"><span class="dot ${d.wda ? 'ok' : ''}" title="${d.wda ? '在线' : '控制端离线'}"></span>
+      ${d.busy ? '<span class="busy">任务中</span>' : ''}<input type="checkbox" ${sel.has(d.id) ? 'checked' : ''}><div class="nm">${esc(d.name)}</div></div>`).join('');
+  $$('#wall .card').forEach((c) => {
+    c.onclick = (e) => {
+      const id = c.dataset.id;
+      if (e.target.type === 'checkbox' || e.ctrlKey || e.metaKey) { sel.has(id) ? sel.delete(id) : sel.add(id); renderWall(); return; }
+      open(id);
+    };
+  });
+  $('#selcnt').textContent = sel.size ? `已选 ${sel.size} 台` : '';
+  if ($('#syncbtn')) $('#syncbtn').textContent = `同步群控（已选 ${sel.size} 台）`;
+  refreshThumbs();
+}
+function refreshThumbs() {
+  $$('#wall img[data-snap]').forEach((img) => { if (img.dataset.snap) img.src = `/api/d/${img.dataset.snap}/snap?s=0.15&t=${Date.now()}`; });
+}
+setInterval(() => { if (!document.hidden && $('#wall')) refreshThumbs(); }, 2500);
+setInterval(async () => { if (!me || document.hidden) return; try { const j = await api('/api/me'); const changed = JSON.stringify(j.devices.map((d) => [d.id, d.wda, d.capture, d.busy, d.name])) !== JSON.stringify(me.devices.map((d) => [d.id, d.wda, d.capture, d.busy, d.name])); me = j; if (changed && $('#wall')) renderWall(); } catch (e) {} }, 8000);
+
+// ---------- 发操作：单控 / 群控同步 / 录制 ----------
+let chain = Promise.resolve(), lastStep = 0;
+function say(s) { const m = $('#msg'); if (m) m.textContent = s; }
+function targets() { return sync && sel.size ? [...new Set([cur, ...sel])] : [cur]; }
+function act(a, body = {}) {
+  if (recording && !['screenshot', 'getclip', 'apps'].includes(a)) {
+    const now = Date.now(); recording.steps.push({ a, body, delay: recording.steps.length ? Math.min(now - lastStep, 60000) : 0 }); lastStep = now;
+    if ($('#recbtn')) $('#recbtn').textContent = `停止录制（${recording.steps.length} 步）`;
+  }
+  const ids = targets();
+  chain = chain.then(async () => {
+    const t0 = Date.now();
+    try {
+      if (ids.length > 1) {
+        const j = await api('/api/multi', { ids, action: a, body });
+        const bad = Object.entries(j.results).filter(([, v]) => v !== 'ok');
+        say(`${a} 已发给 ${ids.length} 台，用时 ${Date.now() - t0} 毫秒${bad.length ? `；${bad.length} 台失败：${bad.map(([k, v]) => nameOf(k) + ' ' + v).join('；')}` : ''}`);
+        return j;
+      }
+      const j = await api(`/api/d/${cur}/${a}`, body);
+      say(`${a} 完成，用时 ${Date.now() - t0} 毫秒`); return j;
+    } catch (x) { say('失败：' + x.message); throw x; }
+  });
+  return chain.catch(() => null);
+}
+const nameOf = (id) => (me.devices.find((d) => d.id === id) || {}).name || id;
+
+
+// ---------- 画面播放器：自己读 MJPEG 流画到画布上 ----------
+// 不用 <img src=流>：Chrome 切换时不会断开旧流，攒满 6 条连接后所有请求都卡住（黑屏）。
+let player = null;
+function stopStream() { if (player) { player.stop = true; player.ac && player.ac.abort(); clearInterval(player.dog); player = null; } }
+function startStream(id, canvas) {
+  stopStream();
+  const pl = player = { stop: false, ac: null, last: 0, busy: false };
+  const ctx = canvas.getContext('2d');
+  const stall = (on, txt) => { const el = $('#stall'); if (el) { el.classList.toggle('hide', !on); if (txt) el.textContent = txt; } };
+  const draw = async (bytes) => {
+    pl.last = Date.now();
+    if (pl.busy) return; pl.busy = true; // 解码跟不上就丢帧，只画最新的
+    try { const bm = await createImageBitmap(new Blob([bytes], { type: 'image/jpeg' }));
+      if (canvas.width !== bm.width || canvas.height !== bm.height) { canvas.width = bm.width; canvas.height = bm.height; }
+      ctx.drawImage(bm, 0, 0); bm.close(); stall(false);
+    } catch (e) { /* 坏帧跳过 */ } finally { pl.busy = false; }
+  };
+  const find = (buf, seq, from) => { outer: for (let i = from; i <= buf.length - seq.length; i++) { for (let j = 0; j < seq.length; j++) if (buf[i + j] !== seq[j]) continue outer; return i; } return -1; };
+  (async () => {
+    while (!pl.stop) {
+      pl.ac = new AbortController(); pl.last = Date.now();
+      try {
+        const r = await fetch(`/api/d/${id}/stream?t=${Date.now()}`, { signal: pl.ac.signal });
+        if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || r.status);
+        const reader = r.body.getReader(); let buf = new Uint8Array(0);
+        for (;;) {
+          const { done, value } = await reader.read(); if (done) break;
+          const nb = new Uint8Array(buf.length + value.length); nb.set(buf); nb.set(value, buf.length); buf = nb;
+          for (;;) { // 按 JPEG 开头 FFD8 和结尾 FFD9 切帧
+            const a = find(buf, [0xff, 0xd8, 0xff], 0); if (a < 0) { if (buf.length > 4) buf = buf.slice(buf.length - 4); break; }
+            const b = find(buf, [0xff, 0xd9], a + 3); if (b < 0) { if (a > 0) buf = buf.slice(a); break; }
+            draw(buf.slice(a, b + 2)); buf = buf.slice(b + 2);
+          }
+          if (buf.length > 8e6) buf = new Uint8Array(0);
+        }
+      } catch (e) { if (!pl.stop) stall(true, '画面断开，重连中…（' + (e.message || e) + '）'); }
+      if (pl.stop) break;
+      await new Promise((r) => setTimeout(r, 1000));
+    }
+  })();
+  // 4 秒没新画面就断开重连（手机锁屏时画面不变也会触发，重连很便宜）
+  pl.dog = setInterval(() => { if (!pl.stop && Date.now() - pl.last > 4000) { stall(true, '画面卡住，重连中…'); pl.ac && pl.ac.abort(); } }, 1000);
+}
+// 网页切到后台时断开画面流省带宽，回来再接上
+document.addEventListener('visibilitychange', () => { if (document.hidden) stopStream(); else if (cur && $('#scr')) startStream(cur, $('#scr')); });
+
+// ---------- 大屏 ----------
+function open(id) {
+  cur = id; LS.set('qk.cur', id); renderWall();
+  const d = me.devices.find((x) => x.id === id);
+  $('#stage').innerHTML = `<div class="stagebar"><button id="prev" title="Ctrl+← 或 PageUp">◀ 上一台</button><b>${esc(d.name)}</b><button id="next" title="Ctrl+→ 或 PageDown">下一台 ▶</button></div>
+    <div class="screen" id="box" tabindex="0"><canvas id="scr" width="430" height="932"></canvas><div id="stall" class="stall">连接画面中…</div></div>
+    <div class="row"><button id="syncbtn" class="${sync ? 'on' : ''}">同步群控（已选 ${sel.size} 台）</button></div>
+    <div class="msg" id="msg">点画面后可用键盘：方向键=滑动，滚轮=滚动，右键=返回，按住=长按，Esc=Home，Ctrl+←→ 或 PageUp/PageDown=换手机，Alt+1~9=快捷短语，直接打字=输入</div>`;
+  const vis = () => visibleDevices().map((x) => x.id);
+  const step = (k) => { const v = vis(); const i = v.indexOf(cur); if (v.length) open(v[(i + k + v.length) % v.length]); };
+  $('#prev').onclick = () => step(-1); $('#next').onclick = () => step(1);
+  $('#syncbtn').onclick = () => { sync = !sync; $('#syncbtn').classList.toggle('on', sync); say(sync ? `同步群控已开：操作会同时发给已选的 ${sel.size} 台` : '同步群控已关'); };
+  const img = $('#scr'), box = $('#box'); let down = null;
+  const rel = (e) => { const r = img.getBoundingClientRect(); return { x: (e.clientX - r.left) / r.width, y: (e.clientY - r.top) / r.height, t: Date.now() }; };
+  const clamp = (v) => Math.min(Math.max(v, 0.01), 0.99);
+  const swipe = (x1, y1, x2, y2, ms = 250) => act('swipe', { x1: clamp(x1), y1: clamp(y1), x2: clamp(x2), y2: clamp(y2), ms });
+  const fb = document.createElement('div');
+  fb.style.cssText = 'position:absolute;pointer-events:none;font:700 44px/1 sans-serif;color:#fff;text-shadow:0 0 8px #000;opacity:0';
+  box.appendChild(fb);
+  const flash = (txt, fx, fy) => { const r = img.getBoundingClientRect(), b = box.getBoundingClientRect();
+    fb.textContent = txt; fb.style.left = (r.left - b.left + fx * r.width - 22) + 'px'; fb.style.top = (r.top - b.top + fy * r.height - 22) + 'px';
+    fb.style.transition = 'none'; fb.style.opacity = 1; requestAnimationFrame(() => { fb.style.transition = 'opacity .5s'; fb.style.opacity = 0; }); };
+  img.style.touchAction = 'none';
+  img.onpointerdown = (e) => { if (e.button !== 0) return; e.preventDefault(); box.focus(); img.setPointerCapture(e.pointerId); down = rel(e); down.fired = false; };
+  img.onpointermove = (e) => { if (!down || down.fired) return; const m = rel(e), dx = m.x - down.x, dy = m.y - down.y;
+    if (Math.abs(dx) > 0.08 && Math.abs(dx) > 2 * Math.abs(dy)) { // 横向拖：马上翻页，不等松手
+      down.fired = true; const to = dx < 0 ? Math.max(down.x - 0.6, 0.02) : Math.min(down.x + 0.6, 0.98);
+      flash(dx < 0 ? '←' : '→', down.x, down.y); swipe(down.x, down.y, to, down.y, 120); } };
+  img.onpointerup = (e) => { if (!down) return; if (down.fired) { down = null; return; }
+    const up = rel(e); up.x = clamp(up.x); up.y = clamp(up.y);
+    const d = Math.hypot(up.x - down.x, up.y - down.y), held = up.t - down.t;
+    if (d < 0.02) { flash('•', up.x, up.y); act(held > 600 ? 'longpress' : 'tap', { x: up.x, y: up.y }); }
+    else { flash(up.y < down.y ? '↑' : '↓', up.x, up.y); swipe(down.x, down.y, up.x, up.y, Math.min(held, 300)); } down = null; };
+  img.onpointercancel = () => { down = null; };
+  img.ondragstart = (e) => e.preventDefault();
+  img.oncontextmenu = (e) => { e.preventDefault(); act('back'); };
+  box.ondragover = (e) => { e.preventDefault(); box.style.boxShadow = '0 0 0 4px #16a34a'; };
+  box.ondragleave = () => { box.style.boxShadow = ''; };
+  box.ondrop = (e) => { e.preventDefault(); box.style.boxShadow = ''; sendFiles([...e.dataTransfer.files]); };
+  startStream(id, img);
+  let wheel = { dx: 0, dy: 0, at: null, timer: null };
+  box.onwheel = (e) => { e.preventDefault(); const r = img.getBoundingClientRect();
+    wheel.dx += e.deltaX; wheel.dy += e.deltaY; if (!wheel.at) wheel.at = rel(e); clearTimeout(wheel.timer);
+    wheel.timer = setTimeout(() => { const { dx, dy, at } = wheel; wheel = { dx: 0, dy: 0, at: null, timer: null };
+      const fx = Math.max(-0.6, Math.min(0.6, dx / r.width)), fy = Math.max(-0.6, Math.min(0.6, dy / r.height)); const x = clamp(at.x), y = clamp(at.y);
+      if (Math.abs(fy) >= Math.abs(fx)) { const m = Math.sign(fy) * Math.max(Math.abs(fy), 0.15); swipe(x, y, x, y - m); }
+      else { const m = Math.sign(fx) * Math.max(Math.abs(fx), 0.15); swipe(x, y, x - m, y); } }, 120); };
+  let buf = '', bufTimer = null;
+  const flush = () => { if (buf) { act('type', { text: buf }); buf = ''; } };
+  ctl = (e) => {
+    // 换手机：Ctrl+←→ 或 PageUp/PageDown（Mac 上 Ctrl+←→ 可能被系统切桌面占用，用 PageUp/PageDown）
+    if ((e.ctrlKey && (e.key === 'ArrowLeft' || e.key === 'ArrowUp')) || e.key === 'PageUp') { e.preventDefault(); return step(-1); }
+    if ((e.ctrlKey && (e.key === 'ArrowRight' || e.key === 'ArrowDown')) || e.key === 'PageDown') { e.preventDefault(); return step(1); }
+    // 快捷短语：Alt+1~9（Ctrl+数字被浏览器用来切标签页，抢不过来）
+    if (e.altKey && /^Digit[1-9]$/.test(e.code)) { const p = phrasesOfGroup()[Number(e.code.slice(5)) - 1]; if (p) { e.preventDefault(); sendPhrase(p.text); } return; }
+    if (document.activeElement !== box || e.isComposing || e.metaKey || e.ctrlKey || e.altKey) return;
+    const k = e.key;
+    const dirs = { ArrowUp: [0.5, 0.7, 0.5, 0.3], ArrowDown: [0.5, 0.3, 0.5, 0.7], ArrowLeft: [0.85, 0.5, 0.15, 0.5], ArrowRight: [0.15, 0.5, 0.85, 0.5] };
+    if (dirs[k]) { e.preventDefault(); flush(); const v = dirs[k]; flash({ ArrowUp: '↑', ArrowDown: '↓', ArrowLeft: '←', ArrowRight: '→' }[k], v[2], v[3]); swipe(v[0], v[1], v[2], v[3], 150); return; }
+    if (k === 'Escape') { e.preventDefault(); flush(); act('home'); return; }
+    if (k === 'Backspace') { e.preventDefault(); flush(); act('type', { text: '\b' }); return; }
+    if (k === 'Enter') { e.preventDefault(); flush(); act('type', { text: '\n' }); return; }
+    if (k.length === 1) { e.preventDefault(); buf += k; clearTimeout(bufTimer); bufTimer = setTimeout(flush, 250); }
+  };
+  box.focus();
+  loadApps();
+}
+document.addEventListener('keydown', (e) => { if (ctl) ctl(e); });
+
+// ---------- 右侧功能栏 ----------
+function renderSide() {
+  $('#side').innerHTML = `
+    <div class="panel grp"><h4>按键</h4><div class="row">
+      <button data-a="back">返回</button><button data-a="home">Home</button><button data-a="appswitch">多任务</button>
+      <button data-a="lock">锁屏</button><button data-a="unlock">亮屏</button><button data-a="volup">音量+</button><button data-a="voldown">音量−</button></div>
+      <h4 style="margin-top:8px">滑动</h4><div class="row">
+      <button data-sw="0.5,0.7,0.5,0.3">↑ 上滑</button><button data-sw="0.5,0.3,0.5,0.7">↓ 下滑</button><button data-sw="0.85,0.5,0.15,0.5">← 左滑</button><button data-sw="0.15,0.5,0.85,0.5">→ 右滑</button>
+      <button id="shot">截图到电脑</button></div></div>
+    <div class="panel grp"><h4>App</h4><div class="row"><select id="appsel" style="flex:1"><option>读取中…</option></select>
+      <button id="applaunch">打开</button><button id="appkill">关闭</button><button id="appfav" title="加到常用">☆</button></div>
+      <div class="row" id="favs" style="margin-top:6px"></div></div>
+    <div class="panel grp"><h4>文字 / 剪贴板</h4><textarea id="txt" rows="2" placeholder="中文、长文本写这里"></textarea>
+      <div class="row" style="margin-top:6px"><button id="typebtn">直接输入</button><button id="clipbtn">发到手机剪贴板</button><button id="getclip">读取手机剪贴板</button></div></div>
+    <div class="panel grp"><h4>文件 → 手机相册（图片、视频）</h4>
+      <div class="row"><button id="fpick">选择文件…</button><select id="fmode"><option value="same">每台手机都存全部文件</option><option value="distribute">按顺序分发：第 1 个给第 1 台…</option></select></div>
+      <div class="hint" style="margin-top:4px">也可以把文件直接拖到手机画面上。发给：已选的手机（没选就是当前这台）。</div>
+      <div id="fprog" class="hint"></div></div>
+    <div class="panel"><div class="tabs">
+      ${[['phrase', '快捷短语'], ['macro', '动作'], ['dist', '文字分发'], ['auto', '自动滑屏'], ['tasks', '执行列表']].map(([k, n]) => `<button data-tab="${k}" class="${tab === k ? 'on' : ''}">${n}</button>`).join('')}
+      </div><div id="tabbody"></div></div>`;
+  $$('#side [data-a]').forEach((b) => b.onclick = () => act(b.dataset.a));
+  $$('#side [data-sw]').forEach((b) => b.onclick = () => { const v = b.dataset.sw.split(',').map(Number); act('swipe', { x1: v[0], y1: v[1], x2: v[2], y2: v[3], ms: 150 }); });
+  $('#shot').onclick = async () => { const ids = targets(); for (const id of ids) { try { const j = await api(`/api/d/${id}/screenshot`, {});
+    const a = document.createElement('a'); a.href = 'data:image/png;base64,' + j.png; a.download = `${nameOf(id)}-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '')}.png`; a.click(); say('截图已下载'); } catch (e) { say('截图失败：' + e.message); } } };
+  $('#applaunch').onclick = () => { const b = $('#appsel').value; if (b) act('launch', { bundleId: b }); };
+  $('#appkill').onclick = () => { const b = $('#appsel').value; if (b) act('terminate', { bundleId: b }); };
+  $('#appfav').onclick = () => { const o = $('#appsel').selectedOptions[0]; if (!o || !o.value) return; const f = LS.get('qk.favs', []); if (!f.find((x) => x.b === o.value)) f.push({ b: o.value, n: o.textContent }); LS.set('qk.favs', f); renderFavs(); };
+  $('#typebtn').onclick = () => { const t = $('#txt').value; if (t) act('type', { text: t }); };
+  $('#clipbtn').onclick = () => { const t = $('#txt').value; if (t) act('setclip', { text: t }).then(() => say('已发到手机剪贴板，在手机输入框里长按选“粘贴”')); };
+  $('#getclip').onclick = async () => { try { const j = await api(`/api/d/${cur}/getclip`, {}); $('#txt').value = j.text; say('已读取手机剪贴板'); } catch (e) { say('读取失败：' + e.message); } };
+  $$('#side [data-tab]').forEach((b) => b.onclick = () => { tab = b.dataset.tab; LS.set('qk.tab', tab); $$('#side [data-tab]').forEach((x) => x.classList.toggle('on', x === b)); renderTab(); });
+  $('#fpick').onclick = () => { const f = document.createElement('input'); f.type = 'file'; f.multiple = true; f.accept = 'image/*,video/*'; f.onchange = () => sendFiles([...f.files]); f.click(); };
+  renderFavs(); renderTab();
+}
+
+// 文件先传到办公室那台电脑，再由它通过 USB 存进手机相册
+function uploadOne(file, onProg) {
+  return new Promise((resolve, reject) => {
+    const x = new XMLHttpRequest(); x.open('POST', '/api/upload'); x.setRequestHeader('X-Name', encodeURIComponent(file.name));
+    x.upload.onprogress = (e) => e.lengthComputable && onProg(e.loaded / e.total);
+    x.onload = () => { let j = {}; try { j = JSON.parse(x.responseText); } catch (e) {} x.status === 200 ? resolve(j) : reject(new Error(j.error || x.status)); };
+    x.onerror = () => reject(new Error('网络错误')); x.send(file);
+  });
+}
+async function sendFiles(list) {
+  list = list.filter((f) => /^(image|video)\//.test(f.type) || /\.(mp4|mov|m4v|jpe?g|png|heic|gif)$/i.test(f.name));
+  if (!list.length) return say('只能传图片或视频');
+  const ids = sel.size ? me.devices.filter((d) => sel.has(d.id)).map((d) => d.id) : [cur];
+  const prog = (t) => { const el = $('#fprog'); if (el) el.textContent = t; say(t); };
+  const files = [];
+  try {
+    for (let i = 0; i < list.length; i++) {
+      const f = list[i];
+      const j = await uploadOne(f, (r) => prog(`上传到电脑 ${i + 1}/${list.length}：${f.name} ${Math.round(r * 100)}%（${(f.size / 1048576).toFixed(1)}MB）`));
+      files.push({ fileId: j.fileId, name: j.name });
+    }
+    const mode = $('#fmode') ? $('#fmode').value : 'same';
+    await api('/api/tasks', { type: 'media', ids, params: { files, mode, name: files.length === 1 ? files[0].name : `${files.length} 个文件` } });
+    prog(`已上传，正在存进 ${ids.length} 台手机的相册，进度看“执行列表”`);
+    tab = 'tasks'; LS.set('qk.tab', tab); renderSide();
+  } catch (e) { prog('传文件失败：' + e.message); }
+}
+function renderFavs() {
+  const f = LS.get('qk.favs', []);
+  $('#favs').innerHTML = f.length ? f.map((x, i) => `<button data-fav="${i}" title="右键删除">${esc(x.n)}</button>`).join('') : '<span class="hint">常用 App 点 ☆ 加到这里，一键打开</span>';
+  $$('#favs [data-fav]').forEach((b) => { b.onclick = () => act('launch', { bundleId: f[b.dataset.fav].b });
+    b.oncontextmenu = (e) => { e.preventDefault(); f.splice(b.dataset.fav, 1); LS.set('qk.favs', f); renderFavs(); }; });
+}
+async function loadApps() {
+  if (!$('#appsel')) return;
+  try { const list = await api(`/api/d/${cur}/apps`, {});
+    $('#appsel').innerHTML = list.map((a) => `<option value="${esc(a.bundleId)}">${esc(a.name)}</option>`).join('') || '<option value="">没有读到 App</option>';
+  } catch (e) { $('#appsel').innerHTML = `<option value="">读取失败：${esc(e.message)}</option>`; }
+}
+
+// ---------- 下方标签页 ----------
+const phraseGroup = () => LS.get('qk.pgroup', '默认');
+const phrasesOfGroup = () => phrases.filter((p) => p.group === phraseGroup());
+function sendPhrase(text) { act('type', { text }); }
+function renderTab() {
+  const tb = $('#tabbody');
+  if (tab === 'phrase') {
+    const groups = [...new Set(['默认', phraseGroup(), ...phrases.map((p) => p.group)])];
+    tb.innerHTML = `<div class="row"><select id="pg">${groups.map((g) => `<option ${g === phraseGroup() ? 'selected' : ''}>${esc(g)}</option>`).join('')}</select>
+      <button id="pgadd">新分组</button><button id="pexp">导出</button><button id="pimp">导入</button></div>
+      <div class="list" style="margin-top:6px">${phrasesOfGroup().map((p, i) => `<div class="item"><span class="hint">${i < 9 ? 'Alt+' + (i + 1) : ''}</span><span class="t" title="${esc(p.text)}">${esc(p.text)}</span>
+        <button data-send="${i}">发送</button><button data-del="${i}" class="danger">删</button></div>`).join('') || '<span class="hint">还没有短语</span>'}</div>
+      <div class="row" style="margin-top:6px"><input id="pnew" placeholder="新短语，回车添加" style="flex:1"></div>`;
+    const savePh = () => api('/api/phrases', { phrases }).then((j) => { phrases = j.phrases; renderTab(); });
+    $('#pg').onchange = (e) => { LS.set('qk.pgroup', e.target.value); renderTab(); };
+    $('#pgadd').onclick = () => { const g = prompt('分组名（最多 10 字）'); if (g) { LS.set('qk.pgroup', g.slice(0, 10)); renderTab(); } };
+    $('#pnew').onkeydown = (e) => { if (e.key === 'Enter' && !e.isComposing && e.target.value.trim()) { phrases.push({ group: phraseGroup(), text: e.target.value.trim() }); savePh(); } };
+    const mine = phrasesOfGroup();
+    $$('#tabbody [data-send]').forEach((b) => b.onclick = () => sendPhrase(mine[b.dataset.send].text));
+    $$('#tabbody [data-del]').forEach((b) => b.onclick = () => { phrases.splice(phrases.indexOf(mine[b.dataset.del]), 1); savePh(); });
+    $('#pexp').onclick = () => { const t = phrases.map((p) => `${p.group}----${p.text}`).join('\n'); const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([t], { type: 'text/plain' })); a.download = '快捷短语.txt'; a.click(); };
+    $('#pimp').onclick = () => { const f = document.createElement('input'); f.type = 'file'; f.accept = '.txt'; f.onchange = async () => {
+      const t = await f.files[0].text(); t.split(/\r?\n/).forEach((l) => { const i = l.indexOf('----'); if (i > 0) phrases.push({ group: l.slice(0, i).trim(), text: l.slice(i + 4).trim() }); }); savePh(); }; f.click(); };
+  } else if (tab === 'macro') {
+    tb.innerHTML = `<div class="row"><button id="recbtn" class="${recording ? 'rec' : ''}">${recording ? `停止录制（${recording.steps.length} 步）` : '● 开始录制'}</button>
+      <span class="hint">录制时在大屏上正常操作，点击、滑动、按键、打开 App、输入都会记下来（含间隔时间）</span></div>
+      <div class="list" style="margin-top:6px">${macros.map((m, i) => `<div class="item"><span class="t">${esc(m.name)}（${m.steps.length} 步）</span>
+        <button data-run="${i}">执行</button><button data-ren="${i}">改名</button><button data-mdel="${i}" class="danger">删</button></div>`).join('') || '<span class="hint">还没有录制的动作</span>'}</div>
+      <div class="row" style="margin-top:6px"><span class="hint">循环</span><input id="mloops" type="number" value="1" min="1" style="width:60px">
+        <span class="hint">每轮间隔秒</span><input id="mgap" type="number" value="0" min="0" style="width:60px">
+        <span class="hint">手机间隔秒</span><input id="mdev" type="number" value="0" min="0" style="width:60px"></div>
+      <div class="hint">执行时发给：已选的手机（没选就是当前这台）</div>`;
+    $('#recbtn').onclick = async () => {
+      if (!recording) { recording = { steps: [] }; lastStep = Date.now(); say('录制中：在大屏上操作'); renderTab(); return; }
+      const steps = recording.steps; recording = null;
+      if (steps.length) { const name = prompt('给这个动作起个名字', '动作' + (macros.length + 1)) || '动作'; const j = await api('/api/macros', { name, steps }); macros.push(j.macro); }
+      renderTab();
+    };
+    $$('#tabbody [data-run]').forEach((b) => b.onclick = () => startTask('macro', { macroId: macros[b.dataset.run].id, loops: +$('#mloops').value || 1, loopGapSec: +$('#mgap').value || 0, deviceGapSec: +$('#mdev').value || 0 }));
+    $$('#tabbody [data-ren]').forEach((b) => b.onclick = async () => { const m = macros[b.dataset.ren]; const n = prompt('新名字', m.name); if (n) { m.name = n; await api('/api/macros', m); renderTab(); } });
+    $$('#tabbody [data-mdel]').forEach((b) => b.onclick = async () => { const m = macros[b.dataset.mdel]; if (!confirm(`删除动作「${m.name}」？`)) return; await api('/api/macros/' + m.id, undefined, 'DELETE'); macros.splice(b.dataset.mdel, 1); renderTab(); });
+  } else if (tab === 'dist') {
+    tb.innerHTML = `<div class="hint">每行一段文字，按顺序分给已选的手机（第 1 行给第 1 台……）。一段里有换行时，勾选用 ---- 分隔。手机上要先点进输入框。</div>
+      <textarea id="dtxt" rows="5" placeholder="第一台的文字&#10;第二台的文字"></textarea>
+      <div class="row" style="margin-top:6px"><label><input type="checkbox" id="dsep"> 用 ---- 分隔</label>
+      <select id="dmode"><option value="type">直接输入到输入框</option><option value="clip">发到剪贴板</option></select><button id="dgo" class="pri">分发</button></div>
+      <div class="hint" id="dprev"></div>`;
+    const parts = () => { const v = $('#dtxt').value; return ($('#dsep').checked ? v.split('----') : v.split(/\r?\n/)).map((s) => s.trim()).filter(Boolean); };
+    const ids = () => sel.size ? me.devices.filter((d) => sel.has(d.id)).map((d) => d.id) : [cur];
+    const prev = () => { const p = parts(), i = ids(); $('#dprev').textContent = i.map((id, k) => `${nameOf(id)} ← ${p[k] ? p[k].slice(0, 12) : '（没有）'}`).join('；'); };
+    $('#dtxt').oninput = prev; $('#dsep').onchange = prev; prev();
+    $('#dgo').onclick = () => startTask('distribute', { texts: parts(), mode: $('#dmode').value }, ids());
+  } else if (tab === 'auto') {
+    const a = LS.get('qk.auto', { dir: 'up', minSec: 4, maxSec: 9, count: 0, minutes: 30, deviceGapSec: 2 });
+    tb.innerHTML = `<div class="hint">在已选的手机（没选就是当前这台）上自动滑屏，比如刷视频。每次的位置和间隔都带随机。</div>
+      <div class="row" style="margin-top:6px"><span class="hint">方向</span><select id="adir">${[['up', '上滑'], ['down', '下滑'], ['left', '左滑'], ['right', '右滑']].map(([v, n]) => `<option value="${v}" ${a.dir === v ? 'selected' : ''}>${n}</option>`).join('')}</select>
+      <span class="hint">间隔</span><input id="amin" type="number" value="${a.minSec}" style="width:56px">~<input id="amax" type="number" value="${a.maxSec}" style="width:56px"><span class="hint">秒</span></div>
+      <div class="row" style="margin-top:6px"><span class="hint">次数(0=不限)</span><input id="acnt" type="number" value="${a.count}" style="width:64px">
+      <span class="hint">时长(分钟,0=不限)</span><input id="amins" type="number" value="${a.minutes}" style="width:64px">
+      <span class="hint">手机间隔秒</span><input id="adev" type="number" value="${a.deviceGapSec}" style="width:56px"></div>
+      <div class="row" style="margin-top:6px"><button id="ago" class="pri">开始</button><span class="hint">停止在“执行列表”里</span></div>`;
+    $('#ago').onclick = () => { const p = { dir: $('#adir').value, minSec: +$('#amin').value || 3, maxSec: +$('#amax').value || 6, count: +$('#acnt').value || 0, minutes: +$('#amins').value || 0, deviceGapSec: +$('#adev').value || 0 };
+      LS.set('qk.auto', p); startTask('autoswipe', p); };
+  } else if (tab === 'tasks') {
+    tb.innerHTML = '<div class="list" id="tlist"><span class="hint">读取中…</span></div>';
+    loadTasks();
+  }
+}
+async function startTask(type, params, ids) {
+  ids = ids || (sel.size ? me.devices.filter((d) => sel.has(d.id)).map((d) => d.id) : [cur]);
+  try { await api('/api/tasks', { type, ids, params }); say(`任务已开始，共 ${ids.length} 台`); tab = 'tasks'; LS.set('qk.tab', tab); renderSide(); }
+  catch (e) { say('开始失败：' + e.message); }
+}
+const tname = { autoswipe: '自动滑屏', macro: '执行动作', distribute: '文字分发', media: '存相册' };
+const tstate = { pending: '等待', running: '执行中', finished: '完成', stopped: '已停止', failed: '失败' };
+async function loadTasks() {
+  if (tab !== 'tasks' || !$('#tlist')) return;
+  try {
+    const { tasks } = await api('/api/tasks');
+    $('#tlist').innerHTML = tasks.map((t) => `<div class="item" style="display:block"><div class="row"><b>${tname[t.type]}${t.params.name ? '：' + esc(t.params.name) : ''}</b>
+      <span class="hint">${tstate[t.state]} · ${t.ids.length} 台 · ${new Date(t.createdAt).toLocaleTimeString()}</span><span style="flex:1"></span>
+      <button data-tid="${t.id}" class="${t.state === 'running' ? 'danger' : ''}">${t.state === 'running' ? '停止' : '删除'}</button></div>
+      <div class="hint">${t.ids.map((id) => `${esc(nameOf(id))}：${t.done[id] ? esc(t.done[id]) : (t.progress[id] ? '第 ' + t.progress[id] + (t.type === 'macro' ? ' 轮' : t.type === 'media' ? ' 个文件' : ' 次') : '…')}`).join('；')}</div></div>`).join('') || '<span class="hint">没有任务</span>';
+    $$('#tlist [data-tid]').forEach((b) => b.onclick = async () => { await api('/api/tasks/' + b.dataset.tid, undefined, 'DELETE'); loadTasks(); });
+  } catch (e) { $('#tlist').textContent = '读取失败：' + e.message; }
+}
+setInterval(loadTasks, 3000);
+
+// ---------- 管理员 ----------
+async function openAdmin() {
+  const d = $('#dlg');
+  const draw = async () => {
+    const a = await api('/api/admin');
+    d.innerHTML = `<div class="row" style="justify-content:space-between"><b>管理</b><button id="dclose">关闭</button></div>
+      <h4>手机</h4><table><tr><th>ID</th><th>名称</th><th>标签（逗号分隔）</th><th>状态</th><th></th></tr>
+      ${a.devices.map((x) => `<tr><td>${esc(x.id)}</td><td><input data-dn="${esc(x.id)}" value="${esc(x.name)}"></td><td><input data-dt="${esc(x.id)}" value="${esc(x.tags.join(','))}"></td>
+        <td>${x.wda ? '🟢 控制' : '🔴 控制'} ${x.capture ? '🟢 画面' : '⚪ 画面'}</td><td><button data-dsave="${esc(x.id)}">保存</button></td></tr>`).join('')}</table>
+      <h4>账号</h4><table><tr><th>账号</th><th>密码</th><th>分到的手机</th><th></th></tr>
+      ${a.users.map((u) => `<tr><td>${esc(u.name)}${u.devices.includes('*') ? '（管理员）' : ''}</td><td><input data-up="${esc(u.name)}" value="${esc(u.password)}"></td>
+        <td>${u.devices.includes('*') ? '全部' : a.devices.map((x) => `<label style="white-space:nowrap"><input type="checkbox" data-uc="${esc(u.name)}" value="${esc(x.id)}" ${u.devices.includes(x.id) ? 'checked' : ''}>${esc(x.name)}</label>`).join(' ')}</td>
+        <td><button data-usave="${esc(u.name)}">保存</button> ${u.name !== me.user ? `<button data-udel="${esc(u.name)}" class="danger">删</button>` : ''}</td></tr>`).join('')}</table>
+      <div class="row" style="margin-top:8px"><input id="nu" placeholder="新账号名"><button id="nuadd" class="pri">新建账号</button><span class="hint">密码自动生成，可以改</span></div>`;
+    $('#dclose', d).onclick = () => d.close();
+    $$('[data-dsave]', d).forEach((b) => b.onclick = async () => { const id = b.dataset.dsave;
+      await api('/api/admin/device', { id, name: $(`[data-dn="${id}"]`, d).value, tags: $(`[data-dt="${id}"]`, d).value.split(/[,，]/).map((s) => s.trim()).filter(Boolean) }); b.textContent = '已保存'; me = await api('/api/me'); renderWall(); });
+    $$('[data-usave]', d).forEach((b) => b.onclick = async () => { const n = b.dataset.usave; const boxes = $$(`[data-uc="${n}"]`, d);
+      const body = { name: n, password: $(`[data-up="${n}"]`, d).value }; if (boxes.length) body.devices = boxes.filter((c) => c.checked).map((c) => c.value);
+      await api('/api/admin/user', body); b.textContent = '已保存'; });
+    $$('[data-udel]', d).forEach((b) => b.onclick = async () => { if (confirm(`删除账号 ${b.dataset.udel}？`)) { await api('/api/admin/user', { name: b.dataset.udel, remove: true }); draw(); } });
+    $('#nuadd', d).onclick = async () => { try { await api('/api/admin/user', { name: $('#nu', d).value.trim(), devices: [] }); draw(); } catch (e) { alert(e.message); } };
+  };
+  await draw(); d.showModal();
+}
+
+start();
+</script>
+</body>
+</html>
