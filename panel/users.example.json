@@ -1,0 +1,4 @@
+{
+  "admin": { "password": "改成你自己的密码", "devices": ["*"] },
+  "yuangong1": { "password": "改成你自己的密码", "devices": ["phone01"] }
+}

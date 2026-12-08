@@ -1,0 +1,11 @@
+{
+  "phone01": {
+    "name": "1号机",
+    "tags": ["A组"],
+    "udid": "手机的 UDID（ios list 查）",
+    "wda": "http://127.0.0.1:18100",
+    "mjpeg": "http://127.0.0.1:19100",
+    "capture": "http://127.0.0.1:9200",
+    "captureId": "高帧率采集设备 ID（capture/qkcapture list 查）"
+  }
+}
