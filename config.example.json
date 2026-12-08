@@ -1,0 +1,5 @@
+{
+  "team": "你的苹果开发者团队ID（10位，比如 ABCDE12345）",
+  "wdaBundle": "com.yourcompany.qunkong.WebDriverAgentRunner",
+  "signIdentity": "Apple Development: you@example.com (XXXXXXXXXX)"
+}
